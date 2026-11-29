@@ -7,6 +7,7 @@
 locals {
   access_keys = {
     "loki-2026-08" = { user = "loki" }
+    "tofu-2026-11" = { user = "tofu" }
   }
 }
 

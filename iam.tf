@@ -1,9 +1,11 @@
 # The root user is intentionally not managed here.
 
 locals {
-  # user name => list of policy names (keys of local.policies) to attach
+  # user name => list of policies to attach. Each entry is either a key of
+  # local.policies or a full ARN (e.g. a Wasabi-managed policy).
   users = {
     loki = ["loki"]
+    tofu = ["arn:aws:iam::aws:policy/AdministratorAccess"]
   }
 
   policies = {
@@ -54,6 +56,12 @@ resource "aws_iam_user" "this" {
   for_each = local.users
 
   name = each.key
+
+  lifecycle {
+    # Guard against accidental deletion; removing the tofu user would lock
+    # tofu out. Remove this temporarily to delete a user on purpose.
+    prevent_destroy = true
+  }
 }
 
 resource "aws_iam_policy" "this" {
@@ -69,5 +77,5 @@ resource "aws_iam_user_policy_attachment" "this" {
   for_each = local.user_policy_attachments
 
   user       = aws_iam_user.this[each.value.user].name
-  policy_arn = aws_iam_policy.this[each.value.policy].arn
+  policy_arn = startswith(each.value.policy, "arn:") ? each.value.policy : aws_iam_policy.this[each.value.policy].arn
 }
