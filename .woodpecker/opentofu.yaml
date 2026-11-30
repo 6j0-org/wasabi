@@ -1,0 +1,134 @@
+# Converted from the GitHub Actions workflow .github/workflows/opentofu-wasabi.yml
+# to run on https://woodpecker.6j0.org.
+#
+# When we create a pull request (PR) to the main branch, this runs `tofu plan`
+# and adds the output as a comment to the PR. If the plan looks good, we merge
+# (ie. push) the code to the main branch. On push to main, this runs a
+# `tofu apply`.
+#
+# Required Woodpecker secrets (repository settings -> Secrets):
+#   wasabi_access_key_id, wasabi_secret_access_key
+#     The `tofu` IAM user's access key. Wasabi doesn't support OIDC federation.
+#     Enable them for both the `push` and `pull_request` events.
+#   forge_token
+#     A token that can comment on PRs in this repo (GitHub: fine-grained PAT
+#     with "Pull requests: write"; Forgejo/Gitea: "write:issue" scope; GitLab:
+#     "api" scope). Woodpecker has no equivalent of GITHUB_TOKEN. Enable it for
+#     the `pull_request` event only.
+# Each secret is passed only to the steps that need it.
+#
+# Note: `$$` escapes `$` from Woodpecker's own variable substitution, so the
+# shell sees a single `$`.
+when:
+  - event: push
+    branch: main
+    path: &paths
+      - .woodpecker/opentofu.yaml
+      - '*.tf'
+      - .terraform.lock.hcl
+  - event: pull_request
+    branch: main
+    path: *paths
+
+variables:
+  - &tofu_image ghcr.io/opentofu/opentofu:1.13.2@sha256:25bdfbe87000b8a88d44c7ef0cca53381da95f6203f7aed1e8cf5b81ecbe18eb
+  - &wasabi_env
+    AWS_ACCESS_KEY_ID:
+      from_secret: wasabi_access_key_id
+    AWS_SECRET_ACCESS_KEY:
+      from_secret: wasabi_secret_access_key
+
+steps:
+  # Record the outcome instead of failing, so it can go in the PR comment.
+  - name: fmt
+    image: *tofu_image
+    commands:
+      - if tofu fmt -recursive -check; then echo success; else echo failure; fi > fmt-outcome
+
+  - name: init
+    image: *tofu_image
+    environment: *wasabi_env
+    commands:
+      - tofu init -input=false
+
+  - name: validate
+    image: *tofu_image
+    commands:
+      - tofu validate -no-color
+
+  # Write plan output to a file for the PR comment, and record the outcome
+  # instead of failing, so the comment is posted even when the plan fails. The
+  # `check-plan` step below fails the pipeline afterward.
+  - name: plan
+    image: *tofu_image
+    environment: *wasabi_env
+    commands:
+      - |
+        {
+          if tofu plan -concise -no-color -input=false -out=plan.file 2>&1; then
+            echo success >plan-outcome
+          else
+            echo failure >plan-outcome
+          fi
+        } | tee plan-output.txt
+
+  - name: comment
+    image: docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    when:
+      - event: pull_request
+    environment:
+      FORGE_TOKEN:
+        from_secret: forge_token
+    commands:
+      - apk add --no-cache curl jq >/dev/null
+      - |
+        # PR comments are capped at 65536 chars on GitHub (less on some
+        # forges). Leave room for the surrounding template.
+        if [ "$$(wc -c <plan-output.txt)" -gt 63000 ]; then
+          plan_section="Plan output too large for a comment ([see the pipeline logs]($${CI_PIPELINE_URL}))"
+        else
+          plan_section="$$(printf '<details><summary>Show Plan</summary>\n\n```tofu\n\n%s\n```\n\n</details>' "$$(cat plan-output.txt)")"
+        fi
+        body="$$(printf '%s\n\n%s\n\n%s\n\n%s' \
+          "#### OpenTofu Format and Style \`$$(cat fmt-outcome)\`" \
+          "#### OpenTofu Plan \`$$(cat plan-outcome)\`" \
+          "$${plan_section}" \
+          "*Pusher: @$${CI_COMMIT_AUTHOR}, Action: \`$${CI_PIPELINE_EVENT}\`, Working Directory: \`.\`, Workflow: \`$${CI_WORKFLOW_NAME}\`, [Pipeline]($${CI_PIPELINE_URL})*")"
+        # The body is passed to jq as data, never interpolated into code, so
+        # plan output or a branch name can't break out of the JSON.
+        payload="$$(jq -n --arg body "$${body}" '{body: $$body}')"
+        case "$${CI_FORGE_TYPE}" in
+          github)
+            url="https://api.github.com/repos/$${CI_REPO}/issues/$${CI_COMMIT_PULL_REQUEST}/comments"
+            auth="Authorization: Bearer $${FORGE_TOKEN}" ;;
+          gitea|forgejo)
+            url="$${CI_FORGE_URL}/api/v1/repos/$${CI_REPO}/issues/$${CI_COMMIT_PULL_REQUEST}/comments"
+            auth="Authorization: token $${FORGE_TOKEN}" ;;
+          gitlab)
+            project="$$(jq -rn --arg r "$${CI_REPO}" '$$r | @uri')"
+            url="$${CI_FORGE_URL}/api/v4/projects/$${project}/merge_requests/$${CI_COMMIT_PULL_REQUEST}/notes"
+            auth="PRIVATE-TOKEN: $${FORGE_TOKEN}" ;;
+          *)
+            echo "Unsupported forge type: $${CI_FORGE_TYPE}" >&2
+            exit 1 ;;
+        esac
+        curl --fail-with-body --silent --show-error --output /dev/null \
+          --header "$${auth}" \
+          --header 'Content-Type: application/json' \
+          --data "$${payload}" \
+          "$${url}"
+
+  # Fail the pipeline when the plan failed, now that the comment is posted.
+  - name: check-plan
+    image: *tofu_image
+    commands:
+      - test "$$(cat plan-outcome)" = success
+
+  - name: apply
+    image: *tofu_image
+    when:
+      - event: push
+        branch: main
+    environment: *wasabi_env
+    commands:
+      - tofu apply -concise -no-color -input=false plan.file
