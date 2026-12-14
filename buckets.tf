@@ -6,8 +6,6 @@ locals {
     "wasabi-tfstate"                = { versioning = true }
     "worclustershire-backup"        = {}
     "worclustershire-infra-tfstate" = { versioning = true }
-    "worclustershire-loki-chunks"   = {}
-    "worclustershire-loki-ruler"    = {}
   }
 }
 
@@ -19,6 +17,31 @@ resource "aws_s3_bucket" "this" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# Buckets being deleted. Deleting one takes two applies:
+#   1. Move it here (with a moved block) so it leaves the prevent_destroy guard
+#      above, and apply. That records force_destroy = true in state, which lets
+#      tofu empty the bucket before deleting it.
+#   2. Remove it from this set, along with its moved block, and apply.
+resource "aws_s3_bucket" "retiring" {
+  for_each = toset([
+    "worclustershire-loki-chunks",
+    "worclustershire-loki-ruler",
+  ])
+
+  bucket        = each.key
+  force_destroy = true
+}
+
+moved {
+  from = aws_s3_bucket.this["worclustershire-loki-chunks"]
+  to   = aws_s3_bucket.retiring["worclustershire-loki-chunks"]
+}
+
+moved {
+  from = aws_s3_bucket.this["worclustershire-loki-ruler"]
+  to   = aws_s3_bucket.retiring["worclustershire-loki-ruler"]
 }
 
 resource "aws_s3_bucket_versioning" "this" {
