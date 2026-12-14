@@ -1,5 +1,4 @@
-# Converted from the GitHub Actions workflow .github/workflows/opentofu-wasabi.yml
-# to run on https://woodpecker.6j0.org.
+# Runs on https://woodpecker.6j0.org.
 #
 # When we create a pull request (PR) to the main branch, this runs `tofu plan`.
 # Read the plan in the pipeline logs (linked from the PR's status check). If it

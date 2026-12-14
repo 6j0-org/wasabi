@@ -4,45 +4,11 @@ locals {
   # user name => list of policies to attach. Each entry is either a key of
   # local.policies or a full ARN (e.g. a Wasabi-managed policy).
   users = {
-    loki = ["loki"]
     tofu = ["arn:aws:iam::aws:policy/AdministratorAccess"]
   }
 
-  policies = {
-    loki = jsonencode({
-      Version = "2012-10-17"
-      Statement = [
-        {
-          Sid    = "ListLokiBuckets"
-          Effect = "Allow"
-          Action = [
-            "s3:ListBucket",
-            "s3:ListBucketMultipartUploads",
-            "s3:GetBucketLocation",
-          ]
-          Resource = [
-            aws_s3_bucket.this["worclustershire-loki-chunks"].arn,
-            aws_s3_bucket.this["worclustershire-loki-ruler"].arn,
-          ]
-        },
-        {
-          Sid    = "ReadWriteLokiObjects"
-          Effect = "Allow"
-          Action = [
-            "s3:GetObject",
-            "s3:PutObject",
-            "s3:DeleteObject",
-            "s3:AbortMultipartUpload",
-            "s3:ListMultipartUploadParts",
-          ]
-          Resource = [
-            "${aws_s3_bucket.this["worclustershire-loki-chunks"].arn}/*",
-            "${aws_s3_bucket.this["worclustershire-loki-ruler"].arn}/*",
-          ]
-        },
-      ]
-    })
-  }
+  # policy name => JSON policy document.
+  policies = {}
 
   user_policy_attachments = merge([
     for user, pols in local.users : {
@@ -57,11 +23,14 @@ resource "aws_iam_user" "this" {
 
   name = each.key
 
-  lifecycle {
-    # Guard against accidental deletion; removing the tofu user would lock
-    # tofu out. Remove this temporarily to delete a user on purpose.
-    prevent_destroy = true
-  }
+  # TODO: Restore this guard after the apply that deletes the loki user.
+  # prevent_destroy also blocks removing one user from local.users, so it has
+  # to be off while deleting a user on purpose.
+  # lifecycle {
+  #   # Guard against accidental deletion; removing the tofu user would lock
+  #   # tofu out.
+  #   prevent_destroy = true
+  # }
 }
 
 resource "aws_iam_policy" "this" {
