@@ -18,8 +18,10 @@ when:
       - .woodpecker/opentofu.yaml
       - '*.tf'
       - .terraform.lock.hcl
+  # On GitLab, `branch` matches a merge request's source branch, so filter on
+  # the target branch instead.
   - event: pull_request
-    branch: main
+    evaluate: 'CI_COMMIT_TARGET_BRANCH == "main"'
     path: *paths
 
 variables:
