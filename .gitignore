@@ -8,4 +8,3 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 plan.file
-plan-output.txt
