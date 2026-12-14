@@ -23,14 +23,12 @@ resource "aws_iam_user" "this" {
 
   name = each.key
 
-  # TODO: Restore this guard after the apply that deletes the loki user.
-  # prevent_destroy also blocks removing one user from local.users, so it has
-  # to be off while deleting a user on purpose.
-  # lifecycle {
-  #   # Guard against accidental deletion; removing the tofu user would lock
-  #   # tofu out.
-  #   prevent_destroy = true
-  # }
+  lifecycle {
+    # Guard against accidental deletion; removing the tofu user would lock
+    # tofu out. This also blocks removing one user from local.users, so remove
+    # it temporarily to delete a user on purpose.
+    prevent_destroy = true
+  }
 }
 
 resource "aws_iam_policy" "this" {
